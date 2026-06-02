@@ -1,0 +1,45 @@
+# claude-pinger configuration
+# Edit, then restart the bot (Ctrl-C in tmux and re-run, or `tmux respawn`).
+
+[schedule]
+# Timezone the times below are interpreted in. Use an IANA name
+# (e.g. "Europe/Berlin", "America/New_York", "Asia/Tbilisi").
+# Leave empty ("") to use this server's local time — which is currently UTC.
+# DST is handled automatically for named zones.
+timezone = "Europe/Berlin"
+
+# 24h times (HH:MM), interpreted in `timezone` above. Add as many as you like.
+# To keep windows back-to-back through the day, space them by ~5h:
+#   times = ["08:00", "13:00", "18:00", "23:00"]
+times = ["06:30","11:30","16:30"]
+
+# If a scheduled ping lands inside an already-active window (so it does NOT
+# open a fresh one), schedule a follow-up ping for the moment that window
+# expires, re-anchoring the next window as close to your target as possible.
+realign = true
+realign_buffer_seconds = 30   # fire the realign ping a bit after expiry
+
+[ping]
+# Cheapest model = cheapest way to start the shared 5-hour window.
+model = "claude-haiku-4-5-20251001"
+prompt = "Reply with exactly: pong"
+timeout_seconds = 120
+# Path/name of the claude CLI (use an absolute path if PATH isn't set in tmux).
+claude_bin = "claude"
+# Extra args appended to the claude invocation, e.g. ["--add-dir", "/tmp"].
+extra_args = []
+
+[retry]
+# If a ping fails (network/login/transient), retry this many times...
+max_attempts = 3
+# ...waiting this long between attempts.
+backoff_seconds = 60
+
+[window]
+# Length of the Claude rate-limit window, in hours (currently 5).
+hours = 5
+
+[paths]
+# Defaults sit next to this config. Override if you want them elsewhere.
+state_file = "state.json"
+log_file = "pinger.log"
