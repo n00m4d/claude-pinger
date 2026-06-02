@@ -1,0 +1,4 @@
+__pycache__
+*.toml
+*.log
+state.json
