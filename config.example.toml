@@ -1,38 +1,27 @@
 # claude-pinger configuration
 # Edit, then restart the bot (Ctrl-C in tmux and re-run, or `tmux respawn`).
+#
+# The bot runs a list of scheduled [[task]]s. Two task types exist:
+#   type = "ping"      -> fire a cheap ping to anchor your 5-hour usage window
+#   type = "research"  -> run a Claude prompt and commit the answer to a git repo
+# Add as many tasks as you like; each has its own schedule and options.
 
-[schedule]
-# Timezone the times below are interpreted in. Use an IANA name
+# ---------------------------------------------------------------------------
+# Shared defaults. Any task may override these per-task.
+# ---------------------------------------------------------------------------
+[defaults]
+# Timezone the task `times` are interpreted in. Use an IANA name
 # (e.g. "Europe/Berlin", "America/New_York", "Asia/Tbilisi").
-# Leave empty ("") to use this server's local time — which is currently UTC.
-# DST is handled automatically for named zones.
+# Leave empty ("") to use this server's local time. DST handled automatically.
 timezone = "Europe/Berlin"
-
-# 24h times (HH:MM), interpreted in `timezone` above. Add as many as you like.
-# To keep windows back-to-back through the day, space them by ~5h:
-#   times = ["08:00", "13:00", "18:00", "23:00"]
-times = ["06:30","11:30","16:30"]
-
-# If a scheduled ping lands inside an already-active window (so it does NOT
-# open a fresh one), schedule a follow-up ping for the moment that window
-# expires, re-anchoring the next window as close to your target as possible.
-realign = true
-realign_buffer_seconds = 30   # fire the realign ping a bit after expiry
-
-[ping]
-# Cheapest model = cheapest way to start the shared 5-hour window.
-model = "claude-haiku-4-5-20251001"
-prompt = "Reply with exactly: pong"
-timeout_seconds = 120
 # Path/name of the claude CLI (use an absolute path if PATH isn't set in tmux).
 claude_bin = "claude"
-# Extra args appended to the claude invocation, e.g. ["--add-dir", "/tmp"].
-extra_args = []
-
-[retry]
-# If a ping fails (network/login/transient), retry this many times...
+# Default model for tasks that don't set their own.
+model = "claude-haiku-4-5-20251001"
+timeout_seconds = 120
+# If a task's Claude call fails (network/login/transient), retry this many
+# times, waiting backoff_seconds between attempts.
 max_attempts = 3
-# ...waiting this long between attempts.
 backoff_seconds = 60
 
 [window]
@@ -43,3 +32,58 @@ hours = 5
 # Defaults sit next to this config. Override if you want them elsewhere.
 state_file = "state.json"
 log_file = "pinger.log"
+
+# ---------------------------------------------------------------------------
+# Task 1: anchor the 5-hour window with cheap pings.
+# ---------------------------------------------------------------------------
+[[task]]
+name = "anchor-ping"
+type = "ping"
+enabled = true
+# 24h times (HH:MM), interpreted in the timezone above. To keep windows
+# back-to-back through the day, space them by ~5h.
+times = ["06:30", "11:30", "16:30"]
+model = "claude-haiku-4-5-20251001"   # cheapest = cheapest way to open a window
+prompt = "Reply with exactly: pong"
+# If a ping lands inside an already-active window (so it does NOT open a fresh
+# one), schedule a follow-up ping for the moment that window expires, re-anchoring
+# the next window as close to your target time as possible.
+realign = true
+realign_buffer_seconds = 30
+# extra_args = ["--add-dir", "/tmp"]   # appended to the claude invocation
+
+# ---------------------------------------------------------------------------
+# Task 2: daily research note committed to a private git repo.
+# Set enabled = true and point repo_path at a clone you can push to.
+# ---------------------------------------------------------------------------
+[[task]]
+name = "daily-research"
+type = "research"
+enabled = false
+times = ["07:00"]
+# Research usually wants a stronger model and a longer timeout.
+model = "claude-sonnet-4-6"
+timeout_seconds = 900
+prompt = """
+Research the most important AI / LLM developments from the last 24 hours.
+Produce a concise markdown briefing: a short summary, then bullet points with
+links. Be specific and skip filler.
+"""
+# To let the research task browse the web, allow the relevant tools. The exact
+# flag spelling can vary by claude version (`claude --help`); this works on
+# recent builds:
+extra_args = ["--allowed-tools", "WebSearch WebFetch", "--permission-mode", "acceptEdits"]
+
+# Where to put the result. repo_path must be a git clone you can push to.
+# Relative paths are resolved against this config file's directory.
+repo_path = "~/research-journal"
+# Output file inside the repo. Placeholders: {date} {datetime} {time} {task}.
+output_file = "briefings/{date}.md"
+# append = true keeps one growing file instead of one file per run.
+append = false
+# Commit message (same placeholders as output_file).
+commit_message = "research briefing {date}"
+# Push after committing? Set the remote and (optionally) a branch.
+git_push = true
+git_remote = "origin"
+git_branch = ""        # empty = push the repo's current branch (HEAD)
