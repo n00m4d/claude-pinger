@@ -450,6 +450,30 @@ class ClaudeResult:
     cost_usd: float | None = None
     session_id: str | None = None
     error: str = ""
+    api_error_status: int | None = None
+
+    @property
+    def is_auth_error(self) -> bool:
+        """Auth failures don't heal on their own; retrying them is pointless."""
+        return self.api_error_status in (401, 403)
+
+
+def describe_cli_error(raw: str) -> tuple[str, int | None]:
+    """Pull a human-readable message and api_error_status out of the CLI's
+    output. It normally prints a JSON result object even when it fails, and the
+    useful part ("Failed to authenticate...") sits well past the first 400
+    characters — so parse it rather than dumping the raw blob."""
+    try:
+        data = json.loads(raw)
+    except (json.JSONDecodeError, TypeError):
+        return raw.strip()[:400], None
+    if not isinstance(data, dict):
+        return raw.strip()[:400], None
+    status = data.get("api_error_status")
+    msg = str(data.get("result") or data.get("error") or "").strip()
+    if status is not None:
+        msg = f"{msg} (HTTP {status})" if msg else f"HTTP {status}"
+    return (msg or raw.strip())[:400], status
 
 
 def run_claude(task: TaskBase, dry_run: bool = False) -> ClaudeResult:
@@ -480,8 +504,12 @@ def run_claude(task: TaskBase, dry_run: bool = False) -> ClaudeResult:
         return ClaudeResult(ok=False, error=f"binary not found: {task.claude_bin!r}")
 
     if proc.returncode != 0:
-        msg = (proc.stderr or proc.stdout or "").strip()
-        return ClaudeResult(ok=False, error=f"exit {proc.returncode}: {msg[:400]}")
+        msg, status = describe_cli_error(proc.stdout or proc.stderr or "")
+        return ClaudeResult(
+            ok=False,
+            error=f"exit {proc.returncode}: {msg}",
+            api_error_status=status,
+        )
 
     try:
         data = json.loads(proc.stdout)
@@ -489,12 +517,14 @@ def run_claude(task: TaskBase, dry_run: bool = False) -> ClaudeResult:
         return ClaudeResult(ok=False, error=f"unparseable output: {proc.stdout[:400]}")
 
     ok = (not data.get("is_error", False)) and data.get("subtype") == "success"
+    status = data.get("api_error_status")
     return ClaudeResult(
         ok=ok,
         result_text=str(data.get("result", "")).strip(),
         cost_usd=data.get("total_cost_usd"),
         session_id=data.get("session_id"),
-        error="" if ok else f"api error: {data.get('api_error_status')}",
+        error="" if ok else describe_cli_error(proc.stdout)[0],
+        api_error_status=status,
     )
 
 
@@ -517,6 +547,16 @@ def run_claude_with_retries(
             )
             return last
         logging.warning("[%s] FAILED: %s", task.name, last.error)
+        if last.is_auth_error:
+            logging.error(
+                "[%s] AUTHENTICATION FAILED (HTTP %s) — this will not recover on "
+                "its own and every future run will fail the same way. Fix it with: "
+                "%s /login   (then restart the pinger).",
+                task.name,
+                last.api_error_status,
+                task.claude_bin,
+            )
+            break  # not transient: don't burn the remaining attempts
         if attempt < task.max_attempts:
             if stop.sleep(task.backoff_seconds):
                 break  # shutdown during backoff
